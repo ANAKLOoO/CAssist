@@ -6,7 +6,7 @@
  * Le mode nuit ne change que la palette, pas la forme des widgets.
  */
 
-#include "app.h"
+#include "../app.h"
 
 /* Palette claire : gris-beige façon années 2000 */
 static const char *PALETTE_LIGHT =

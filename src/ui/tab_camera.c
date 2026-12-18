@@ -3,7 +3,7 @@
  * Choix de la caméra et réglages de prise de vue. Aperçu à gauche.
  */
 
-#include "app.h"
+#include "../app.h"
 
 static void on_camera_refresh(GtkWidget *w, gpointer data)
 {

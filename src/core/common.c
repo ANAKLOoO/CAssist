@@ -2,7 +2,7 @@
  * Assistant de collimation — outils d’interface partagés
  */
 
-#include "app.h"
+#include "../app.h"
 
 void set_status(App *a, const char *msg)
 {

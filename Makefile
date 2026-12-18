@@ -18,7 +18,7 @@ PKG = gtk+-3.0 gdk-pixbuf-2.0
 CFLAGS = -Wall -Wextra -O2 \
 	$(shell pkg-config --cflags $(PKG))
 
-LDFLAGS = $(shell pkg-config --libs $(PKG))
+LDFLAGS = $(shell pkg-config --libs $(PKG)) -lm
 
 .PHONY: all clean run
 

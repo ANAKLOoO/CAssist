@@ -3,7 +3,7 @@
  * Nature de l’instrument : type, ouverture, focale.
  */
 
-#include "app.h"
+#include "../app.h"
 
 /* Textes indicatifs, à affiner plus tard. */
 static const char *TYPES[] = {

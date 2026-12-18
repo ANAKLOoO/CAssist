@@ -1,33 +1,11 @@
-#include "app.h"
+
+#include "../app.h"
 
 #include <math.h>
 
-/* ---------------------------------------------------------
- * Résultat transmis par le thread d'analyse
- * --------------------------------------------------------- */
-
-typedef struct {
-    GArray *stars;
-    double background;
-    double threshold;
-} AnalysisResult;
-
-static void analysis_result_free(gpointer data)
-{
-    AnalysisResult *result = data;
-
-    if (!result)
-        return;
-
-    if (result->stars)
-        g_array_unref(result->stars);
-
-    g_free(result);
-}
-
-/* ---------------------------------------------------------
+/* =========================================================
  * Transformation image -> écran
- * --------------------------------------------------------- */
+ * ========================================================= */
 
 static void get_image_transform(
     App *a,
@@ -59,9 +37,9 @@ static void get_image_transform(
         + a->image_pan_y;
 }
 
-/* ---------------------------------------------------------
- * Zoom centré sur le milieu de la zone d'affichage
- * --------------------------------------------------------- */
+/* =========================================================
+ * Zoom
+ * ========================================================= */
 
 static void zoom_preview(App *a, double factor)
 {
@@ -88,7 +66,6 @@ static void zoom_preview(App *a, double factor)
     double center_y =
         gtk_widget_get_allocated_height(widget) / 2.0;
 
-    /* Coordonnées du point central dans l'image */
     double image_x = (center_x - old_offset_x) / old_scale;
     double image_y = (center_y - old_offset_y) / old_scale;
 
@@ -122,7 +99,6 @@ static void zoom_preview(App *a, double factor)
     int viewport_height =
         gtk_widget_get_allocated_height(widget);
 
-    /* Conserver le centre de l'image sous le centre de l'écran */
     a->image_pan_x =
         center_x - image_x * new_scale
         - (viewport_width - image_width * new_scale) / 2.0;
@@ -133,10 +109,6 @@ static void zoom_preview(App *a, double factor)
 
     gtk_widget_queue_draw(widget);
 }
-
-/* ---------------------------------------------------------
- * Commandes de zoom
- * --------------------------------------------------------- */
 
 static void on_zoom_in_clicked(GtkButton *button, gpointer data)
 {
@@ -163,9 +135,9 @@ static void on_zoom_fit_clicked(GtkButton *button, gpointer data)
     gtk_widget_queue_draw(a->collimation_preview);
 }
 
-/* ---------------------------------------------------------
- * Affichage de l'image et des étoiles
- * --------------------------------------------------------- */
+/* =========================================================
+ * Affichage de l'image
+ * ========================================================= */
 
 static gboolean on_preview_draw(
     GtkWidget *widget,
@@ -178,20 +150,26 @@ static gboolean on_preview_draw(
     int width = gtk_widget_get_allocated_width(widget);
     int height = gtk_widget_get_allocated_height(widget);
 
+    /* Fond de la prévisualisation */
+
     cairo_set_source_rgb(cr, 0.035, 0.035, 0.035);
     cairo_paint(cr);
+
+    /* Message initial */
 
     if (!a->collimation_image) {
 
         const char *message = "Aucune image chargée";
 
         cairo_set_source_rgb(cr, 0.7, 0.7, 0.7);
+
         cairo_select_font_face(
             cr,
             "Sans",
             CAIRO_FONT_SLANT_NORMAL,
             CAIRO_FONT_WEIGHT_NORMAL
         );
+
         cairo_set_font_size(cr, 14);
 
         cairo_text_extents_t extents;
@@ -207,6 +185,8 @@ static gboolean on_preview_draw(
 
         return FALSE;
     }
+
+    /* Calcul de la transformation */
 
     double scale;
     double offset_x;
@@ -225,6 +205,8 @@ static gboolean on_preview_draw(
     cairo_translate(cr, offset_x, offset_y);
     cairo_scale(cr, scale, scale);
 
+    /* Dessin de l'image */
+
     gdk_cairo_set_source_pixbuf(
         cr,
         a->collimation_image,
@@ -234,50 +216,14 @@ static gboolean on_preview_draw(
 
     cairo_paint(cr);
 
-    /* Cercles autour des étoiles */
-
-    if (a->star_detections) {
-
-        cairo_set_source_rgb(cr, 0.2, 1.0, 0.35);
-        cairo_set_line_width(cr, 1.5 / scale);
-
-        for (guint i = 0; i < a->star_detections->len; i++) {
-
-            StarDetection star = g_array_index(
-                a->star_detections,
-                StarDetection,
-                i
-            );
-
-            double box_width = star.x_max - star.x_min + 1;
-            double box_height = star.y_max - star.y_min + 1;
-
-            double radius = 0.5 * sqrt(
-                box_width * box_width +
-                box_height * box_height
-            );
-
-            cairo_arc(
-                cr,
-                star.x,
-                star.y,
-                radius,
-                0,
-                2.0 * G_PI
-            );
-
-            cairo_stroke(cr);
-        }
-    }
-
     cairo_restore(cr);
 
     return FALSE;
 }
 
-/* ---------------------------------------------------------
+/* =========================================================
  * Zoom avec Ctrl + molette
- * --------------------------------------------------------- */
+ * ========================================================= */
 
 static gboolean on_preview_scroll(
     GtkWidget *widget,
@@ -335,12 +281,12 @@ static gboolean on_preview_scroll(
         &old_offset_y
     );
 
-    /* Position de la souris dans l'image */
+    /* Coordonnées du curseur dans l'image */
 
     double image_x = (mouse_x - old_offset_x) / old_scale;
     double image_y = (mouse_y - old_offset_y) / old_scale;
 
-    /* Nouveau zoom */
+    /* Application du zoom */
 
     double factor = pow(1.15, -delta_y);
 
@@ -362,16 +308,19 @@ static gboolean on_preview_scroll(
         &new_offset_y
     );
 
-    /*
-     * Correction du déplacement pour conserver
-     * le point situé sous le curseur.
-     */
+    int image_width =
+        gdk_pixbuf_get_width(a->collimation_image);
 
-    int image_width = gdk_pixbuf_get_width(a->collimation_image);
-    int image_height = gdk_pixbuf_get_height(a->collimation_image);
+    int image_height =
+        gdk_pixbuf_get_height(a->collimation_image);
 
-    int viewport_width = gtk_widget_get_allocated_width(widget);
-    int viewport_height = gtk_widget_get_allocated_height(widget);
+    int viewport_width =
+        gtk_widget_get_allocated_width(widget);
+
+    int viewport_height =
+        gtk_widget_get_allocated_height(widget);
+
+    /* Conservation du point sous le curseur */
 
     a->image_pan_x =
         mouse_x - image_x * new_scale
@@ -386,9 +335,9 @@ static gboolean on_preview_scroll(
     return TRUE;
 }
 
-/* ---------------------------------------------------------
- * Déplacement avec la souris
- * --------------------------------------------------------- */
+/* =========================================================
+ * Déplacement de l'image
+ * ========================================================= */
 
 static gboolean on_preview_button_press(
     GtkWidget *widget,
@@ -455,9 +404,9 @@ static gboolean on_preview_button_release(
     return FALSE;
 }
 
-/* ---------------------------------------------------------
+/* =========================================================
  * Chargement d'une image
- * --------------------------------------------------------- */
+ * ========================================================= */
 
 static void on_load_image_clicked(
     GtkButton *button,
@@ -495,11 +444,6 @@ static void on_load_image_clicked(
         );
     }
 
-    /*
-     * Fermeture immédiate de la fenêtre de sélection.
-     * Aucun traitement d'image n'a encore commencé.
-     */
-
     gtk_widget_destroy(dialog);
 
     if (!filename)
@@ -516,14 +460,13 @@ static void on_load_image_clicked(
 
     if (!image) {
 
-        set_status(a, error->message);
-
-        gtk_label_set_text(
-            GTK_LABEL(a->lbl_detection),
-            "Impossible de charger cette image."
+        set_status(
+            a,
+            error ? error->message : "Impossible de charger l'image."
         );
 
-        g_error_free(error);
+        if (error)
+            g_error_free(error);
 
         return;
     }
@@ -534,229 +477,32 @@ static void on_load_image_clicked(
 
     a->collimation_image = image;
 
-    if (a->star_detections) {
-        g_array_unref(a->star_detections);
-        a->star_detections = NULL;
-    }
-
     /* Réinitialisation de la navigation */
 
     a->image_zoom = 1.0;
     a->image_pan_x = 0.0;
     a->image_pan_y = 0.0;
+    a->image_dragging = FALSE;
 
-    /* L'analyse est disponible mais non démarrée */
-
-    gtk_widget_set_sensitive(a->btn_analyse, TRUE);
-
-    gtk_label_set_text(
-        GTK_LABEL(a->lbl_detection),
-        "Image chargée.\n"
-        "Lancez l'analyse pour détecter les étoiles.\n\n"
-        "Ctrl + molette : zoom\n"
-        "Clic gauche maintenu : déplacement"
-    );
-
-    set_status(a, "Image chargée. En attente de l'analyse.");
-
-    gtk_widget_queue_draw(a->collimation_preview);
-}
-
-/* ---------------------------------------------------------
- * Travail d'analyse en arrière-plan
- * --------------------------------------------------------- */
-
-static void analysis_worker(
-    GTask *task,
-    gpointer source_object,
-    gpointer task_data,
-    GCancellable *cancellable
-)
-{
-    (void)source_object;
-    (void)cancellable;
-
-    GdkPixbuf *image = task_data;
-
-    AnalysisResult *result = g_new0(AnalysisResult, 1);
-
-    result->stars = star_detection_run(
-        image,
-        &result->background,
-        &result->threshold
-    );
-
-    if (!result->stars) {
-
-        g_free(result);
-
-        g_task_return_new_error(
-            task,
-            G_IO_ERROR,
-            G_IO_ERROR_FAILED,
-            "La détection des étoiles a échoué."
-        );
-
-        return;
-    }
-
-    g_task_return_pointer(
-        task,
-        result,
-        analysis_result_free
-    );
-}
-
-/* ---------------------------------------------------------
- * Fin de l'analyse
- * --------------------------------------------------------- */
-
-static void on_analysis_complete(
-    GObject *source_object,
-    GAsyncResult *async_result,
-    gpointer data
-)
-{
-    (void)source_object;
-
-    App *a = data;
-
-    GError *error = NULL;
-
-    AnalysisResult *result = g_task_propagate_pointer(
-        G_TASK(async_result),
-        &error
-    );
-
-    gtk_widget_set_sensitive(a->btn_load_image, TRUE);
-    gtk_widget_set_sensitive(a->btn_analyse, TRUE);
-
-    gtk_button_set_label(
-        GTK_BUTTON(a->btn_analyse),
-        "Analyser l'image"
-    );
-
-    if (!result) {
-
-        gtk_label_set_text(
-            GTK_LABEL(a->lbl_detection),
-            "Erreur pendant l'analyse."
-        );
-
-        set_status(a, error->message);
-
-        g_error_free(error);
-
-        return;
-    }
-
-    if (a->star_detections)
-        g_array_unref(a->star_detections);
-
-    /* Transfert de propriété du tableau */
-
-    a->star_detections = result->stars;
-    result->stars = NULL;
-
-    guint count = a->star_detections->len;
+    int image_width = gdk_pixbuf_get_width(image);
+    int image_height = gdk_pixbuf_get_height(image);
 
     char *message = g_strdup_printf(
-        "%u étoile(s) détectée(s)\n"
-        "Fond : %.1f / 255\n"
-        "Seuil : %.1f / 255",
-        count,
-        result->background,
-        result->threshold
+        "Image chargée : %d × %d pixels.",
+        image_width,
+        image_height
     );
 
-    gtk_label_set_text(
-        GTK_LABEL(a->lbl_detection),
-        message
-    );
-
-    char *status = g_strdup_printf(
-        "Analyse terminée : %u étoile(s) détectée(s).",
-        count
-    );
-
-    set_status(a, status);
+    set_status(a, message);
 
     g_free(message);
-    g_free(status);
-
-    analysis_result_free(result);
 
     gtk_widget_queue_draw(a->collimation_preview);
 }
 
-/* ---------------------------------------------------------
- * Démarrage de l'analyse
- * --------------------------------------------------------- */
-
-static void on_analyse_clicked(
-    GtkButton *button,
-    gpointer data
-)
-{
-    (void)button;
-
-    App *a = data;
-
-    if (!a->collimation_image) {
-
-        set_status(a, "Chargez d'abord une image.");
-
-        return;
-    }
-
-    /* Suppression des résultats précédents */
-
-    if (a->star_detections) {
-        g_array_unref(a->star_detections);
-        a->star_detections = NULL;
-    }
-
-    gtk_widget_queue_draw(a->collimation_preview);
-
-    gtk_widget_set_sensitive(a->btn_load_image, FALSE);
-    gtk_widget_set_sensitive(a->btn_analyse, FALSE);
-
-    gtk_button_set_label(
-        GTK_BUTTON(a->btn_analyse),
-        "Analyse en cours..."
-    );
-
-    gtk_label_set_text(
-        GTK_LABEL(a->lbl_detection),
-        "Analyse en cours..."
-    );
-
-    set_status(a, "Détection des étoiles en cours.");
-
-    GTask *task = g_task_new(
-        NULL,
-        NULL,
-        on_analysis_complete,
-        a
-    );
-
-    g_task_set_task_data(
-        task,
-        g_object_ref(a->collimation_image),
-        g_object_unref
-    );
-
-    g_task_run_in_thread(
-        task,
-        analysis_worker
-    );
-
-    g_object_unref(task);
-}
-
-/* ---------------------------------------------------------
+/* =========================================================
  * Nettoyage
- * --------------------------------------------------------- */
+ * ========================================================= */
 
 static void on_collimation_destroy(
     GtkWidget *widget,
@@ -768,16 +514,11 @@ static void on_collimation_destroy(
     App *a = data;
 
     g_clear_object(&a->collimation_image);
-
-    if (a->star_detections) {
-        g_array_unref(a->star_detections);
-        a->star_detections = NULL;
-    }
 }
 
-/* ---------------------------------------------------------
+/* =========================================================
  * Construction de l'onglet
- * --------------------------------------------------------- */
+ * ========================================================= */
 
 GtkWidget *build_page_collimation(App *a)
 {
@@ -803,15 +544,18 @@ GtkWidget *build_page_collimation(App *a)
 
     gtk_widget_set_size_request(right, 280, -1);
 
+    /* Initialisation de l'image et de la navigation */
+
     a->collimation_image = NULL;
-    a->star_detections = NULL;
 
     a->image_zoom = 1.0;
     a->image_pan_x = 0.0;
     a->image_pan_y = 0.0;
     a->image_dragging = FALSE;
 
-    /* Bouton de chargement */
+    /* -----------------------------------------------------
+     * Bouton de chargement
+     * ----------------------------------------------------- */
 
     a->btn_load_image = gtk_button_new_with_label(
         "Charger une image"
@@ -832,12 +576,11 @@ GtkWidget *build_page_collimation(App *a)
         0
     );
 
-    /* ---------------------------------------------------------
-    * Zone de prévisualisation avec commandes de zoom
-    * --------------------------------------------------------- */
+    /* -----------------------------------------------------
+     * Prévisualisation
+     * ----------------------------------------------------- */
 
     GtkWidget *frame_preview = gtk_frame_new(NULL);
-
     GtkWidget *overlay = gtk_overlay_new();
 
     a->collimation_preview = gtk_drawing_area_new();
@@ -851,6 +594,8 @@ GtkWidget *build_page_collimation(App *a)
     gtk_widget_set_hexpand(a->collimation_preview, TRUE);
     gtk_widget_set_vexpand(a->collimation_preview, TRUE);
 
+    gtk_widget_set_can_focus(a->collimation_preview, TRUE);
+
     gtk_widget_add_events(
         a->collimation_preview,
         GDK_SCROLL_MASK |
@@ -858,8 +603,6 @@ GtkWidget *build_page_collimation(App *a)
         GDK_BUTTON_RELEASE_MASK |
         GDK_POINTER_MOTION_MASK
     );
-
-    /* Événements de l'image */
 
     g_signal_connect(
         a->collimation_preview,
@@ -896,14 +639,14 @@ GtkWidget *build_page_collimation(App *a)
         a
     );
 
-    /* L'image devient le contenu principal de l'overlay */
-
     gtk_container_add(
         GTK_CONTAINER(overlay),
         a->collimation_preview
     );
 
-    /* Barre de commandes */
+    /* -----------------------------------------------------
+     * Commandes de zoom
+     * ----------------------------------------------------- */
 
     GtkWidget *zoom_controls = gtk_box_new(
         GTK_ORIENTATION_HORIZONTAL,
@@ -920,7 +663,10 @@ GtkWidget *build_page_collimation(App *a)
 
     gtk_widget_set_tooltip_text(btn_zoom_in, "Zoomer");
     gtk_widget_set_tooltip_text(btn_zoom_out, "Dézoomer");
-    gtk_widget_set_tooltip_text(btn_zoom_fit, "Ajuster l'image à la fenêtre");
+    gtk_widget_set_tooltip_text(
+        btn_zoom_fit,
+        "Ajuster l'image à la fenêtre"
+    );
 
     g_signal_connect(
         btn_zoom_in,
@@ -967,8 +713,6 @@ GtkWidget *build_page_collimation(App *a)
         0
     );
 
-    /* Positionnement en haut à droite */
-
     gtk_widget_set_halign(zoom_controls, GTK_ALIGN_END);
     gtk_widget_set_valign(zoom_controls, GTK_ALIGN_START);
 
@@ -979,8 +723,6 @@ GtkWidget *build_page_collimation(App *a)
         GTK_OVERLAY(overlay),
         zoom_controls
     );
-
-    /* Ajout au cadre */
 
     gtk_container_add(
         GTK_CONTAINER(frame_preview),
@@ -998,44 +740,9 @@ GtkWidget *build_page_collimation(App *a)
         0
     );
 
-    /* Informations de détection */
-
-    a->lbl_detection = gtk_label_new(
-        "Aucune image chargée."
-    );
-
-    gtk_label_set_xalign(
-        GTK_LABEL(a->lbl_detection),
-        0.0f
-    );
-
-    gtk_label_set_line_wrap(
-        GTK_LABEL(a->lbl_detection),
-        TRUE
-    );
-
-    GtkWidget *detection_box = gtk_box_new(
-        GTK_ORIENTATION_VERTICAL,
-        0
-    );
-
-    gtk_box_pack_start(
-        GTK_BOX(detection_box),
-        a->lbl_detection,
-        FALSE,
-        FALSE,
-        0
-    );
-
-    gtk_box_pack_start(
-        GTK_BOX(right),
-        make_frame("Détection", detection_box),
-        FALSE,
-        FALSE,
-        0
-    );
-
-    /* Mesures */
+    /* -----------------------------------------------------
+     * Panneau des mesures
+     * ----------------------------------------------------- */
 
     GtkWidget *grid = make_grid();
 
@@ -1056,31 +763,25 @@ GtkWidget *build_page_collimation(App *a)
         0
     );
 
-    /* Bouton d'analyse */
+    /* -----------------------------------------------------
+     * Assemblage
+     * ----------------------------------------------------- */
 
-    a->btn_analyse = gtk_button_new_with_label(
-        "Analyser l'image"
+    gtk_box_pack_start(
+        GTK_BOX(page),
+        left,
+        TRUE,
+        TRUE,
+        0
     );
 
-    gtk_widget_set_sensitive(a->btn_analyse, FALSE);
-
-    g_signal_connect(
-        a->btn_analyse,
-        "clicked",
-        G_CALLBACK(on_analyse_clicked),
-        a
-    );
-
-    gtk_box_pack_end(
-        GTK_BOX(right),
-        a->btn_analyse,
+    gtk_box_pack_start(
+        GTK_BOX(page),
+        right,
         FALSE,
         FALSE,
         0
     );
-
-    gtk_box_pack_start(GTK_BOX(page), left, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(page), right, FALSE, FALSE, 0);
 
     g_signal_connect(
         page,
