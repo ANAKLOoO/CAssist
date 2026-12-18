@@ -216,6 +216,9 @@ static gboolean on_preview_draw(
 
     cairo_paint(cr);
 
+    /* Affichage du ROI de sélection */
+    star_select_finder_draw(a, cr, scale);
+
     cairo_restore(cr);
 
     return FALSE;
@@ -353,6 +356,13 @@ static gboolean on_preview_button_press(
     if (!a->collimation_image)
         return FALSE;
 
+    star_select_finder_select(
+        a,
+        widget,
+        event->x,
+        event->y
+    );
+
     a->image_dragging = TRUE;
 
     a->drag_last_x = event->x;
@@ -476,6 +486,8 @@ static void on_load_image_clicked(
     g_clear_object(&a->collimation_image);
 
     a->collimation_image = image;
+    a->star_roi_visible = FALSE;
+    a->star_roi_actual_size = 0;
 
     /* Réinitialisation de la navigation */
 
@@ -552,6 +564,14 @@ GtkWidget *build_page_collimation(App *a)
     a->image_pan_x = 0.0;
     a->image_pan_y = 0.0;
     a->image_dragging = FALSE;
+
+    /* Initialisation du ROI */
+
+    a->star_roi_visible = FALSE;
+    a->star_roi_size = 100;
+    a->star_roi_actual_size = 0;
+    a->star_roi_x = 0.0;
+    a->star_roi_y = 0.0;
 
     /* -----------------------------------------------------
      * Bouton de chargement

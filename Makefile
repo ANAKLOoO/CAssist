@@ -6,6 +6,7 @@ TARGET = build/CAssist
 SRC = \
 	src/main.c \
 	src/core/common.c \
+	src/core/star_select_finder.c \
 	src/ui/theme.c \
 	src/ui/tab_telescope.c \
 	src/ui/tab_camera.c \

@@ -57,6 +57,16 @@ typedef struct {
     double drag_last_x;
     double drag_last_y;
 
+    /* Sélection de l'étoile */
+
+    gboolean star_roi_visible;
+
+    guint star_roi_size;
+    guint star_roi_actual_size;
+
+    double star_roi_x;
+    double star_roi_y;
+
 } App;
 
 /* =========================================================
@@ -85,5 +95,24 @@ void theme_set_night(App *a, gboolean night);
 GtkWidget *build_page_telescope(App *a);
 GtkWidget *build_page_camera(App *a);
 GtkWidget *build_page_collimation(App *a);
+
+/* =========================================================
+ * Sélection et affichage du ROI
+ * ========================================================= */
+
+gboolean star_select_finder_select(
+    App *a,
+    GtkWidget *widget,
+    double screen_x,
+    double screen_y
+);
+
+void star_select_finder_set_roi_size(App *a, guint size);
+
+void star_select_finder_draw(
+    App *a,
+    cairo_t *cr,
+    double scale
+);
 
 #endif
