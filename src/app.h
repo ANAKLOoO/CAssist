@@ -2,7 +2,6 @@
 #define APP_H
 
 #include <gtk/gtk.h>
-#include "star_detection.h"
 
 typedef struct {
     GtkWidget *window;
@@ -36,7 +35,6 @@ typedef struct {
     GtkWidget *btn_load_image;
 
     GdkPixbuf *collimation_image;
-    GArray *star_detections;
 
     /* Navigation dans l'image */
 
