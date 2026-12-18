@@ -67,6 +67,8 @@ typedef struct {
     double star_roi_x;
     double star_roi_y;
 
+    GtkWidget *spin_roi_size;
+
 } App;
 
 /* =========================================================

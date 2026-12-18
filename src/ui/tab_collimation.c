@@ -529,6 +529,22 @@ static void on_collimation_destroy(
 }
 
 /* =========================================================
+ * Modification de la taille du ROI
+ * ========================================================= */
+
+static void on_roi_size_changed(
+    GtkSpinButton *spin,
+    gpointer data
+)
+{
+    App *a = data;
+
+    guint size = (guint)gtk_spin_button_get_value_as_int(spin);
+
+    star_select_finder_set_roi_size(a, size);
+}
+
+/* =========================================================
  * Construction de l'onglet
  * ========================================================= */
 
@@ -778,6 +794,60 @@ GtkWidget *build_page_collimation(App *a)
     gtk_box_pack_start(
         GTK_BOX(right),
         make_frame("Mesures", grid),
+        FALSE,
+        FALSE,
+        0
+    );
+
+    /* -----------------------------------------------------
+     * Réglage de la sélection
+     * ----------------------------------------------------- */
+
+    GtkWidget *roi_grid = make_grid();
+
+    a->spin_roi_size = gtk_spin_button_new_with_range(
+        16,
+        2048,
+        16
+    );
+
+    gtk_spin_button_set_value(
+        GTK_SPIN_BUTTON(a->spin_roi_size),
+        a->star_roi_size
+    );
+
+    gtk_spin_button_set_numeric(
+        GTK_SPIN_BUTTON(a->spin_roi_size),
+        TRUE
+    );
+
+    gtk_spin_button_set_digits(
+        GTK_SPIN_BUTTON(a->spin_roi_size),
+        0
+    );
+
+    gtk_widget_set_tooltip_text(
+        a->spin_roi_size,
+        "Taille du carré de sélection en pixels de l'image"
+    );
+
+    g_signal_connect(
+        a->spin_roi_size,
+        "value-changed",
+        G_CALLBACK(on_roi_size_changed),
+        a
+    );
+
+    add_row(
+        roi_grid,
+        0,
+        "Taille du ROI (px) :",
+        a->spin_roi_size
+    );
+
+    gtk_box_pack_start(
+        GTK_BOX(right),
+        make_frame("Sélection", roi_grid),
         FALSE,
         FALSE,
         0
