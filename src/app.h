@@ -3,6 +3,17 @@
 #define APP_H
 
 #include <gtk/gtk.h>
+#include <stdint.h>
+
+/* =========================================================
+ * Structure du ROI traité
+ * ========================================================= */
+
+typedef struct {
+    guint size;          /* Dimension du tableau : size × size */
+    guint bin_size;      /* Facteur de binning appliqué */
+    uint16_t *pixels;    /* Données binaires : 0 = fond, 1 = objet */
+} StarROI;
 
 /* =========================================================
  * Structure principale de l'application
@@ -116,5 +127,20 @@ void star_select_finder_draw(
     cairo_t *cr,
     double scale
 );
+
+/* =========================================================
+ * Extraction et traitement du ROI
+ * ========================================================= */
+
+gboolean star_select_finder_extract(
+    App *a,
+    StarROI *roi,
+    guint bin_size,
+    uint16_t *threshold_out
+);
+
+gboolean star_select_finder_export_bmp(const StarROI *roi);
+
+void star_select_finder_free_roi(StarROI *roi);
 
 #endif

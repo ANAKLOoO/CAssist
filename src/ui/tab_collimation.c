@@ -3,6 +3,11 @@
 
 #include <math.h>
 
+static void on_export_roi_clicked(
+    GtkButton *button,
+    gpointer user_data
+);
+
 /* =========================================================
  * Transformation image -> écran
  * ========================================================= */
@@ -150,12 +155,8 @@ static gboolean on_preview_draw(
     int width = gtk_widget_get_allocated_width(widget);
     int height = gtk_widget_get_allocated_height(widget);
 
-    /* Fond de la prévisualisation */
-
     cairo_set_source_rgb(cr, 0.035, 0.035, 0.035);
     cairo_paint(cr);
-
-    /* Message initial */
 
     if (!a->collimation_image) {
 
@@ -186,8 +187,6 @@ static gboolean on_preview_draw(
         return FALSE;
     }
 
-    /* Calcul de la transformation */
-
     double scale;
     double offset_x;
     double offset_y;
@@ -205,8 +204,6 @@ static gboolean on_preview_draw(
     cairo_translate(cr, offset_x, offset_y);
     cairo_scale(cr, scale, scale);
 
-    /* Dessin de l'image */
-
     gdk_cairo_set_source_pixbuf(
         cr,
         a->collimation_image,
@@ -216,7 +213,6 @@ static gboolean on_preview_draw(
 
     cairo_paint(cr);
 
-    /* Affichage du ROI de sélection */
     star_select_finder_draw(a, cr, scale);
 
     cairo_restore(cr);
@@ -284,12 +280,8 @@ static gboolean on_preview_scroll(
         &old_offset_y
     );
 
-    /* Coordonnées du curseur dans l'image */
-
     double image_x = (mouse_x - old_offset_x) / old_scale;
     double image_y = (mouse_y - old_offset_y) / old_scale;
-
-    /* Application du zoom */
 
     double factor = pow(1.15, -delta_y);
 
@@ -322,8 +314,6 @@ static gboolean on_preview_scroll(
 
     int viewport_height =
         gtk_widget_get_allocated_height(widget);
-
-    /* Conservation du point sous le curseur */
 
     a->image_pan_x =
         mouse_x - image_x * new_scale
@@ -481,15 +471,11 @@ static void on_load_image_clicked(
         return;
     }
 
-    /* Remplacement de l'image précédente */
-
     g_clear_object(&a->collimation_image);
 
     a->collimation_image = image;
     a->star_roi_visible = FALSE;
     a->star_roi_actual_size = 0;
-
-    /* Réinitialisation de la navigation */
 
     a->image_zoom = 1.0;
     a->image_pan_x = 0.0;
@@ -572,16 +558,12 @@ GtkWidget *build_page_collimation(App *a)
 
     gtk_widget_set_size_request(right, 280, -1);
 
-    /* Initialisation de l'image et de la navigation */
-
     a->collimation_image = NULL;
 
     a->image_zoom = 1.0;
     a->image_pan_x = 0.0;
     a->image_pan_y = 0.0;
     a->image_dragging = FALSE;
-
-    /* Initialisation du ROI */
 
     a->star_roi_visible = FALSE;
     a->star_roi_size = 100;
@@ -607,6 +589,28 @@ GtkWidget *build_page_collimation(App *a)
     gtk_box_pack_start(
         GTK_BOX(left),
         a->btn_load_image,
+        FALSE,
+        FALSE,
+        0
+    );
+
+    /* -----------------------------------------------------
+     * Bouton temporaire d'export du ROI
+     * ----------------------------------------------------- */
+
+    GtkWidget *btn_export_roi =
+        gtk_button_new_with_label("Exporter le ROI");
+
+    g_signal_connect(
+        btn_export_roi,
+        "clicked",
+        G_CALLBACK(on_export_roi_clicked),
+        a
+    );
+
+    gtk_box_pack_start(
+        GTK_BOX(left),
+        btn_export_roi,
         FALSE,
         FALSE,
         0
@@ -699,6 +703,7 @@ GtkWidget *build_page_collimation(App *a)
 
     gtk_widget_set_tooltip_text(btn_zoom_in, "Zoomer");
     gtk_widget_set_tooltip_text(btn_zoom_out, "Dézoomer");
+
     gtk_widget_set_tooltip_text(
         btn_zoom_fit,
         "Ajuster l'image à la fenêtre"
@@ -881,4 +886,40 @@ GtkWidget *build_page_collimation(App *a)
     );
 
     return page;
+}
+
+/* =========================================================
+ * Export temporaire du ROI en BMP
+ * ========================================================= */
+
+static void on_export_roi_clicked(
+    GtkButton *button,
+    gpointer user_data
+)
+{
+    (void)button;
+
+    App *a = user_data;
+
+    StarROI roi = {0};
+    uint16_t threshold = 0;
+
+    if (!star_select_finder_extract(a, &roi, 2, &threshold)) {
+        set_status(a, "Échec de l'extraction du ROI.");
+        return;
+    }
+
+    if (star_select_finder_export_bmp(&roi)) {
+        gchar *message = g_strdup_printf(
+            "ROI exporté : build/roi_debug.bmp (seuil Otsu : %u)",
+            threshold
+        );
+
+        set_status(a, message);
+        g_free(message);
+    } else {
+        set_status(a, "Échec de l'export BMP.");
+    }
+
+    star_select_finder_free_roi(&roi);
 }
