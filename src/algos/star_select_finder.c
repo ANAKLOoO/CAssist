@@ -429,7 +429,7 @@ gboolean star_select_finder_extract(
         variance = 0.0L;
 
     long double threshold_value =
-       1/mean * variance + sqrtl(variance);
+       mean - sqrtl(variance);
 
     /*
      * Arrondi supérieur pour conserver un seuil entier.
