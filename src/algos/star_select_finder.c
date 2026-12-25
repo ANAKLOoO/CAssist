@@ -408,6 +408,63 @@ gboolean star_select_finder_extract(
     return TRUE;
 }
 
+static void star_select_finder_denoise(StarROI *roi)
+{
+    if (!roi || !roi->pixels || roi->size < 3)
+        return;
+
+    guint size = roi->size;
+    size_t count = (size_t)size * size;
+
+    uint16_t *filtered = malloc(count * sizeof(uint16_t));
+    if (!filtered)
+        return;
+
+    for (int pass = 0; pass < 2; pass++) {
+
+        memcpy(filtered, roi->pixels, count * sizeof(uint16_t));
+
+        for (guint y = 0; y < size; y++) {
+            for (guint x = 0; x < size; x++) {
+
+                size_t index = (size_t)y * size + x;
+                guint same_neighbors = 0;
+
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+
+                        if (dx == 0 && dy == 0)
+                            continue;
+
+                        int nx = (int)x + dx;
+                        int ny = (int)y + dy;
+
+                        if (nx < 0 || ny < 0 ||
+                            nx >= (int)size || ny >= (int)size)
+                            continue;
+
+                        size_t neighbor_index =
+                            (size_t)ny * size + nx;
+
+                        if (roi->pixels[neighbor_index] ==
+                            roi->pixels[index]) {
+                            same_neighbors++;
+                        }
+                    }
+                }
+
+                if (same_neighbors < 2)
+                    filtered[index] = !roi->pixels[index];
+            }
+        }
+
+        /* Résultat du passage utilisé pour le suivant */
+        memcpy(roi->pixels, filtered, count * sizeof(uint16_t));
+    }
+
+    free(filtered);
+}
+
 /* =========================================================
  * Export BMP du ROI binarisé
  * ========================================================= */
