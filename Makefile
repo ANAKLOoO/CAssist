@@ -4,13 +4,13 @@ CC = gcc
 TARGET = build/CAssist
 
 SRC = \
-	src/main.c \
-	src/core/common.c \
-	src/algos/star_select_finder.c \
-	src/ui/theme.c \
-	src/ui/tab_telescope.c \
-	src/ui/tab_camera.c \
-	src/ui/tab_collimation.c
+    src/main.c \
+    src/core/common.c \
+    src/ui/theme.c \
+    src/ui/tab_telescope.c \
+    src/ui/tab_camera.c \
+    src/ui/tab_collimation.c \
+    src/algos/star_select_finder.c
 
 OBJ = $(SRC:src/%.c=build/obj/%.o)
 

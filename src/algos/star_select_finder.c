@@ -1,6 +1,6 @@
+
 #include "../app.h"
 
-/* #include <cmath> */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -18,7 +18,7 @@ static gboolean get_image_transform(
     double *offset_y
 )
 {
-    if (!a->collimation_image)
+    if (!a || !a->collimation_image)
         return FALSE;
 
     int viewport_width =
@@ -69,7 +69,7 @@ gboolean star_select_finder_select(
     double screen_y
 )
 {
-    if (!a || !a->collimation_image)
+    if (!a || !widget || !a->collimation_image)
         return FALSE;
 
     double scale;
@@ -96,9 +96,8 @@ gboolean star_select_finder_select(
     double image_y = (screen_y - offset_y) / scale;
 
     if (image_x < 0.0 || image_y < 0.0 ||
-        image_x >= image_width || image_y >= image_height) {
+        image_x >= image_width || image_y >= image_height)
         return FALSE;
-    }
 
     guint roi_size = a->star_roi_size;
 
@@ -115,17 +114,8 @@ gboolean star_select_finder_select(
     double roi_x = image_x - half_size;
     double roi_y = image_y - half_size;
 
-    roi_x = CLAMP(
-        roi_x,
-        0.0,
-        image_width - roi_size
-    );
-
-    roi_y = CLAMP(
-        roi_y,
-        0.0,
-        image_height - roi_size
-    );
+    roi_x = CLAMP(roi_x, 0.0, image_width - roi_size);
+    roi_y = CLAMP(roi_y, 0.0, image_height - roi_size);
 
     a->star_roi_x = roi_x;
     a->star_roi_y = roi_y;
@@ -190,10 +180,9 @@ void star_select_finder_set_roi_size(
 }
 
 /* =========================================================
- * Affichage du ROI
+ * Affichage du ROI circulaire
  *
- * Cette fonction est appelée dans le contexte Cairo
- * des coordonnées de l'image.
+ * Coordonnées de l'image.
  * ========================================================= */
 
 void star_select_finder_draw(
@@ -202,7 +191,7 @@ void star_select_finder_draw(
     double scale
 )
 {
-    if (!a || !a->star_roi_visible)
+    if (!a || !cr || !a->star_roi_visible)
         return;
 
     if (a->star_roi_actual_size == 0 || scale <= 0.0)
@@ -230,9 +219,9 @@ void star_select_finder_draw(
 }
 
 /* =========================================================
- * Extraction, binning horizontal et vertical,
- * calcul de la variance et binarisation
+ * Extraction du ROI circulaire et binarisation
  *
+ * Aucun binning.
  * Chaque pixel source est lu une seule fois.
  * ========================================================= */
 
@@ -243,8 +232,10 @@ gboolean star_select_finder_extract(
     uint16_t *threshold_out
 )
 {
+    (void)bin_size;
+
     if (!a || !roi || !a->collimation_image ||
-        !a->star_roi_visible || bin_size == 0)
+        !a->star_roi_visible)
         return FALSE;
 
     GdkPixbuf *image = a->collimation_image;
@@ -263,24 +254,13 @@ gboolean star_select_finder_extract(
     if (roi_size == 0)
         return FALSE;
 
-    guint output_size = roi_size / bin_size;
-
-    if (output_size == 0)
-        return FALSE;
-
-    guint used_size = output_size * bin_size;
-
-    /* =====================================================
-     * Vérification des dimensions et des limites du ROI
-     * ===================================================== */
+    /* Vérification des dimensions et limites */
 
     guint image_width = gdk_pixbuf_get_width(image);
     guint image_height = gdk_pixbuf_get_height(image);
 
-    if (a->star_roi_x < 0.0 || a->star_roi_y < 0.0)
-        return FALSE;
-
-    if (a->star_roi_x > image_width ||
+    if (a->star_roi_x < 0.0 || a->star_roi_y < 0.0 ||
+        a->star_roi_x > image_width ||
         a->star_roi_y > image_height)
         return FALSE;
 
@@ -293,121 +273,101 @@ gboolean star_select_finder_extract(
         roi_size > image_height - roi_y)
         return FALSE;
 
-    /* =====================================================
-     * Calcul des dimensions mémoire
-     * ===================================================== */
+    /* Allocation */
 
-    if ((size_t)used_size > SIZE_MAX / output_size)
+    if ((size_t)roi_size > SIZE_MAX / roi_size)
         return FALSE;
-
-    if ((size_t)output_size > SIZE_MAX / output_size)
-        return FALSE;
-
-    size_t intermediate_count =
-        (size_t)used_size * output_size;
 
     size_t output_count =
-        (size_t)output_size * output_size;
+        (size_t)roi_size * roi_size;
 
-    if (intermediate_count > SIZE_MAX / sizeof(uint64_t) ||
-        output_count > SIZE_MAX / sizeof(uint16_t))
-        return FALSE;
-
-    uint64_t *horizontal_sums = malloc(
-        intermediate_count * sizeof(uint64_t)
-    );
-
-    if (!horizontal_sums)
+    if (output_count > SIZE_MAX / sizeof(uint16_t))
         return FALSE;
 
     uint16_t *output = malloc(
         output_count * sizeof(uint16_t)
     );
 
-    if (!output) {
-        free(horizontal_sums);
+    if (!output)
         return FALSE;
-    }
 
-    /* =====================================================
-     * Accès aux données de l'image
-     * ===================================================== */
+    /* Accès aux pixels */
 
     guchar *data = gdk_pixbuf_get_pixels(image);
     gint rowstride = gdk_pixbuf_get_rowstride(image);
 
-    /*
-     * Statistiques calculées sur les pixels originaux.
-     *
-     * total_sum       : somme des luminosités.
-     * total_squared  : somme des luminosités au carré.
-     * total_pixels   : nombre de pixels analysés.
-     */
-
     long double total_sum = 0.0L;
-    long double total_squared = 0.0L;
     uint64_t total_pixels = 0;
 
+    double radius = roi_size / 2.0;
+    double radius_squared = radius * radius;
+
+    /*
+     * Masque circulaire :
+     * 0 = pixel extérieur
+     * 1 = pixel intérieur
+     */
+
+    uint8_t *mask = calloc(output_count, sizeof(uint8_t));
+
+    if (!mask) {
+        free(output);
+        return FALSE;
+    }
+
     /* =====================================================
-     * ÉTAPE 1 : BINNING HORIZONTAL ET STATISTIQUES
-     *
-     * Lecture de chaque pixel source.
-     * Calcul des sommes horizontales.
-     * Calcul simultané de la moyenne et de la variance.
+     * ÉTAPE 1 : EXTRACTION ET STATISTIQUES
      * ===================================================== */
 
-    for (guint y = 0; y < used_size; y++) {
+    for (guint y = 0; y < roi_size; y++) {
 
-        for (guint bx = 0; bx < output_size; bx++) {
+        for (guint x = 0; x < roi_size; x++) {
 
-            uint64_t horizontal_sum = 0;
+            size_t index =
+                (size_t)y * roi_size + x;
 
-            for (guint x = 0; x < bin_size; x++) {
+            double dx = (x + 0.5) - radius;
+            double dy = (y + 0.5) - radius;
 
-                guint ix = roi_x + bx * bin_size + x;
-                guint iy = roi_y + y;
-
-                guchar *pixel =
-                    data + (size_t)iy * rowstride
-                    + (size_t)ix * channels;
-
-                uint16_t value;
-
-                if (channels >= 3) {
-                    value =
-                        pixel[0] +
-                        pixel[1] +
-                        pixel[2];
-                } else {
-                    value = pixel[0];
-                }
-
-                total_sum += value;
-                total_squared +=
-                    (long double)value * value;
-
-                total_pixels++;
-
-                horizontal_sum += value;
+            if (dx * dx + dy * dy > radius_squared) {
+                output[index] = 0;
+                continue;
             }
 
-            horizontal_sums[
-                (size_t)y * output_size + bx
-            ] = horizontal_sum / bin_size;
+            guint ix = roi_x + x;
+            guint iy = roi_y + y;
+
+            guchar *pixel =
+                data + (size_t)iy * rowstride
+                + (size_t)ix * channels;
+
+            uint16_t value;
+
+            if (channels >= 3) {
+                value =
+                    pixel[0] +
+                    pixel[1] +
+                    pixel[2];
+            } else {
+                value = pixel[0];
+            }
+
+            output[index] = value;
+            mask[index] = 1;
+
+            total_sum += value;
+            total_pixels++;
         }
     }
 
     /* =====================================================
-     * ÉTAPE 2 : CALCUL DU SEUIL STATISTIQUE
+     * ÉTAPE 2 : CALCUL DU SEUIL
      *
-     * Seuil = moyenne - 1 écart-type.
-     *
-     * Les statistiques sont calculées sur les pixels
-     * originaux, avant le binning.
+     * Seuil = moyenne des pixels du cercle.
      * ===================================================== */
 
     if (total_pixels == 0) {
-        free(horizontal_sums);
+        free(mask);
         free(output);
         return FALSE;
     }
@@ -415,90 +375,32 @@ gboolean star_select_finder_extract(
     long double mean =
         total_sum / total_pixels;
 
-    long double mean_squared =
-        total_squared / total_pixels;
-
-    long double variance =
-        mean_squared - mean * mean;
-
-    /*
-     * Protection contre une éventuelle petite valeur
-     * négative due aux imprécisions numériques.
-     */
-
-    if (variance < 0.0L)
-        variance = 0.0L;
-
-    long double threshold_value =
-       mean;
-
-    /*
-     * Arrondi supérieur pour conserver un seuil entier.
-     */
-
     uint16_t threshold =
-        (uint16_t)ceill(threshold_value);
+        (uint16_t)ceill(mean);
 
     /* =====================================================
-     * ÉTAPE 3 : BINNING VERTICAL
-     *
-     * Regroupement des sommes horizontales.
-     * Calcul de la moyenne de chaque bloc bin_size × bin_size.
-     * ===================================================== */
-
-    uint64_t block_count =
-        (uint64_t)bin_size * bin_size;
-
-    for (guint by = 0; by < output_size; by++) {
-
-        for (guint bx = 0; bx < output_size; bx++) {
-
-            uint64_t vertical_sum = 0;
-
-            for (guint y = 0; y < bin_size; y++) {
-
-                guint iy = by * bin_size + y;
-
-                vertical_sum += horizontal_sums[
-                    (size_t)iy * output_size + bx
-                ];
-            }
-
-            output[
-                (size_t)by * output_size + bx
-            ] = (uint16_t)(vertical_sum / bin_size);
-        }
-    }
-
-    free(horizontal_sums);
-
-    /* =====================================================
-     * ÉTAPE 4 : BINARISATION
-     *
-     * Application du seuil aux moyennes binées.
-     *
-     * 0 = fond
-     * 1 = objet lumineux
+     * ÉTAPE 3 : BINARISATION
      * ===================================================== */
 
     for (size_t i = 0; i < output_count; i++) {
-        output[i] = output[i] > threshold ? 1 : 0;
+
+        if (mask[i]) {
+            output[i] =
+                output[i] > threshold ? 1 : 0;
+        }
     }
 
-    /* =====================================================
-     * ÉTAPE 5 : ENREGISTREMENT DU RÉSULTAT
-     * ===================================================== */
+    free(mask);
 
-    /*
-     * roi doit être initialisé à {0} ou contenir
-     * un pointeur précédemment alloué par ce module.
-     */
+    /* =====================================================
+     * ÉTAPE 4 : ENREGISTREMENT
+     * ===================================================== */
 
     free(roi->pixels);
 
     roi->pixels = output;
-    roi->size = output_size;
-    roi->bin_size = bin_size;
+    roi->size = roi_size;
+    roi->bin_size = 1;
 
     if (threshold_out)
         *threshold_out = threshold;
@@ -517,16 +419,12 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
         return FALSE;
     }
 
-    /* Création du dossier de destination */
-
     GError *error = NULL;
 
     if (g_mkdir_with_parents("build", 0755) != 0) {
         g_warning("Impossible de créer le dossier build.");
         return FALSE;
     }
-
-    /* Création de l'image RGB */
 
     GdkPixbuf *pixbuf = gdk_pixbuf_new(
         GDK_COLORSPACE_RGB,
@@ -545,6 +443,7 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
     gint rowstride = gdk_pixbuf_get_rowstride(pixbuf);
 
     for (guint y = 0; y < roi->size; y++) {
+
         for (guint x = 0; x < roi->size; x++) {
 
             guchar value =
@@ -558,8 +457,6 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
             pixel[2] = value;
         }
     }
-
-    /* Enregistrement du BMP */
 
     const char *filename = "roi_debug.bmp";
 
@@ -579,10 +476,8 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
 
         g_clear_error(&error);
     } else {
-        gchar *absolute_path = g_canonicalize_filename(
-            filename,
-            NULL
-        );
+        gchar *absolute_path =
+            g_canonicalize_filename(filename, NULL);
 
         g_message("ROI exporté : %s", absolute_path);
 
