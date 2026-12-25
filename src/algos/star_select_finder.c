@@ -1,5 +1,6 @@
 #include "../app.h"
 
+/* #include <cmath> */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -399,7 +400,7 @@ gboolean star_select_finder_extract(
     /* =====================================================
      * ÉTAPE 2 : CALCUL DU SEUIL STATISTIQUE
      *
-     * Seuil = moyenne + 1 écart-type.
+     * Seuil = moyenne - 1 écart-type.
      *
      * Les statistiques sont calculées sur les pixels
      * originaux, avant le binning.
