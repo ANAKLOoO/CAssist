@@ -208,20 +208,20 @@ void star_select_finder_draw(
     if (a->star_roi_actual_size == 0 || scale <= 0.0)
         return;
 
-    double line_width = 2.0 / scale;
-    double inset = line_width / 2.0;
+    double radius = a->star_roi_actual_size / 2.0;
 
     cairo_save(cr);
 
     cairo_set_source_rgb(cr, 0.2, 1.0, 0.35);
-    cairo_set_line_width(cr, line_width);
+    cairo_set_line_width(cr, 2.0 / scale);
 
-    cairo_rectangle(
+    cairo_arc(
         cr,
-        a->star_roi_x + inset,
-        a->star_roi_y + inset,
-        a->star_roi_actual_size - line_width,
-        a->star_roi_actual_size - line_width
+        a->star_roi_x + radius,
+        a->star_roi_y + radius,
+        radius,
+        0.0,
+        2.0 * G_PI
     );
 
     cairo_stroke(cr);
@@ -393,7 +393,7 @@ gboolean star_select_finder_extract(
 
             horizontal_sums[
                 (size_t)y * output_size + bx
-            ] = horizontal_sum;
+            ] = horizontal_sum / bin_size;
         }
     }
 
@@ -430,7 +430,7 @@ gboolean star_select_finder_extract(
         variance = 0.0L;
 
     long double threshold_value =
-       mean - sqrtl(variance);
+       mean;
 
     /*
      * Arrondi supérieur pour conserver un seuil entier.
@@ -466,7 +466,7 @@ gboolean star_select_finder_extract(
 
             output[
                 (size_t)by * output_size + bx
-            ] = (uint16_t)(vertical_sum / block_count);
+            ] = (uint16_t)(vertical_sum / bin_size);
         }
     }
 
