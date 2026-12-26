@@ -102,6 +102,7 @@ typedef struct {
 
     GtkWidget *combo_collimation_mode;
     GtkWidget *spin_roi_inner_size;
+    GtkWidget *row_roi_inner;
 
 } App;
 

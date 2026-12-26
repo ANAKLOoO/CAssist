@@ -1,12 +1,27 @@
-
 #include "../app.h"
 
 #include <math.h>
+
+/* =========================================================
+ * PROTOTYPES INTERNES
+ * ========================================================= */
 
 static void on_export_roi_clicked(
     GtkButton *button,
     gpointer user_data
 );
+
+static void on_collimation_destroy(
+    GtkWidget *widget,
+    gpointer data
+);
+
+static void on_collimation_mode_changed(
+    GtkComboBox *combo,
+    gpointer data
+);
+
+static void update_defocus_inner_size(App *a);
 
 /* =========================================================
  * Transformation image -> écran
@@ -20,11 +35,17 @@ static void get_image_transform(
     double *offset_y
 )
 {
-    int viewport_width = gtk_widget_get_allocated_width(widget);
-    int viewport_height = gtk_widget_get_allocated_height(widget);
+    int viewport_width =
+        gtk_widget_get_allocated_width(widget);
 
-    int image_width = gdk_pixbuf_get_width(a->collimation_image);
-    int image_height = gdk_pixbuf_get_height(a->collimation_image);
+    int viewport_height =
+        gtk_widget_get_allocated_height(widget);
+
+    int image_width =
+        gdk_pixbuf_get_width(a->collimation_image);
+
+    int image_height =
+        gdk_pixbuf_get_height(a->collimation_image);
 
     double fit_x = (double)viewport_width / image_width;
     double fit_y = (double)viewport_height / image_height;
@@ -40,6 +61,33 @@ static void get_image_transform(
     *offset_y =
         (viewport_height - image_height * *scale) / 2.0
         + a->image_pan_y;
+}
+
+/* =========================================================
+ * Synchronisation du diamètre intérieur en mode défocus
+ * ========================================================= */
+
+static void update_defocus_inner_size(App *a)
+{
+    if (!a)
+        return;
+
+    guint outer_size = a->star_roi_actual_size > 0
+        ? a->star_roi_actual_size
+        : a->star_roi_size;
+
+    a->star_roi_inner_size =
+        (guint)lround(outer_size * 0.8);
+
+    if (a->spin_roi_inner_size) {
+        gtk_spin_button_set_value(
+            GTK_SPIN_BUTTON(a->spin_roi_inner_size),
+            a->star_roi_inner_size
+        );
+    }
+
+    if (a->collimation_preview)
+        gtk_widget_queue_draw(a->collimation_preview);
 }
 
 /* =========================================================
@@ -64,6 +112,9 @@ static void zoom_preview(App *a, double factor)
         &old_offset_x,
         &old_offset_y
     );
+
+    if (old_scale <= 0.0)
+        return;
 
     double center_x =
         gtk_widget_get_allocated_width(widget) / 2.0;
@@ -115,23 +166,35 @@ static void zoom_preview(App *a, double factor)
     gtk_widget_queue_draw(widget);
 }
 
-static void on_zoom_in_clicked(GtkButton *button, gpointer data)
+static void on_zoom_in_clicked(
+    GtkButton *button,
+    gpointer data
+)
 {
     (void)button;
     zoom_preview(data, 1.25);
 }
 
-static void on_zoom_out_clicked(GtkButton *button, gpointer data)
+static void on_zoom_out_clicked(
+    GtkButton *button,
+    gpointer data
+)
 {
     (void)button;
     zoom_preview(data, 1.0 / 1.25);
 }
 
-static void on_zoom_fit_clicked(GtkButton *button, gpointer data)
+static void on_zoom_fit_clicked(
+    GtkButton *button,
+    gpointer data
+)
 {
     (void)button;
 
     App *a = data;
+
+    if (!a->collimation_preview)
+        return;
 
     a->image_zoom = 1.0;
     a->image_pan_x = 0.0;
@@ -215,9 +278,10 @@ static gboolean on_preview_draw(
 
     star_select_finder_draw(a, cr, scale);
 
-    /* Cercle intérieur du ROI annulaire */
+    /* Cercle intérieur du ROI */
 
     if (a->star_roi_visible &&
+        a->star_roi_actual_size > 0 &&
         a->star_roi_inner_size > 0) {
 
         double outer_radius =
@@ -312,6 +376,9 @@ static gboolean on_preview_scroll(
         &old_offset_x,
         &old_offset_y
     );
+
+    if (old_scale <= 0.0)
+        return TRUE;
 
     double image_x = (mouse_x - old_offset_x) / old_scale;
     double image_y = (mouse_y - old_offset_y) / old_scale;
@@ -515,6 +582,9 @@ static void on_load_image_clicked(
     a->image_pan_y = 0.0;
     a->image_dragging = FALSE;
 
+    if (a->collimation_mode == COLLIMATION_MODE_DEFOCUS)
+        update_defocus_inner_size(a);
+
     int image_width = gdk_pixbuf_get_width(image);
     int image_height = gdk_pixbuf_get_height(image);
 
@@ -528,7 +598,8 @@ static void on_load_image_clicked(
 
     g_free(message);
 
-    gtk_widget_queue_draw(a->collimation_preview);
+    if (a->collimation_preview)
+        gtk_widget_queue_draw(a->collimation_preview);
 }
 
 /* =========================================================
@@ -544,7 +615,17 @@ static void on_collimation_destroy(
 
     App *a = data;
 
+    if (!a)
+        return;
+
     g_clear_object(&a->collimation_image);
+
+    a->collimation_preview = NULL;
+    a->btn_load_image = NULL;
+    a->spin_roi_size = NULL;
+    a->spin_roi_inner_size = NULL;
+    a->combo_collimation_mode = NULL;
+    a->row_roi_inner = NULL;
 }
 
 /* =========================================================
@@ -558,9 +639,13 @@ static void on_roi_size_changed(
 {
     App *a = data;
 
-    guint size = (guint)gtk_spin_button_get_value_as_int(spin);
+    guint size =
+        (guint)gtk_spin_button_get_value_as_int(spin);
 
     star_select_finder_set_roi_size(a, size);
+
+    if (a->collimation_mode == COLLIMATION_MODE_DEFOCUS)
+        update_defocus_inner_size(a);
 }
 
 /* =========================================================
@@ -574,23 +659,23 @@ static void on_collimation_mode_changed(
 {
     App *a = data;
 
-    gint active = gtk_combo_box_get_active(combo);
+    if (!a || !a->row_roi_inner)
+        return;
 
-    if (active == 0) {
-        a->collimation_mode = COLLIMATION_MODE_TRIBATHINOV;
+    a->collimation_mode =
+        gtk_combo_box_get_active(combo) == COLLIMATION_MODE_DEFOCUS
+        ? COLLIMATION_MODE_DEFOCUS
+        : COLLIMATION_MODE_TRIBATHINOV;
+
+    if (a->collimation_mode == COLLIMATION_MODE_DEFOCUS) {
+
+        update_defocus_inner_size(a);
+        gtk_widget_hide(a->row_roi_inner);
+
     } else {
-        a->collimation_mode = COLLIMATION_MODE_DEFOCUS;
-    }
 
-    if (a->spin_roi_inner_size) {
-        gtk_widget_set_sensitive(
-            a->spin_roi_inner_size,
-            TRUE
-        );
+        gtk_widget_show_all(a->row_roi_inner);
     }
-
-    if (a->collimation_preview)
-        gtk_widget_queue_draw(a->collimation_preview);
 }
 
 /* =========================================================
@@ -603,6 +688,9 @@ static void on_roi_inner_size_changed(
 )
 {
     App *a = data;
+
+    if (a->collimation_mode == COLLIMATION_MODE_DEFOCUS)
+        return;
 
     a->star_roi_inner_size =
         (guint)gtk_spin_button_get_value_as_int(spin);
@@ -655,6 +743,8 @@ GtkWidget *build_page_collimation(App *a)
 
     a->star_roi_x = 0.0;
     a->star_roi_y = 0.0;
+
+    a->row_roi_inner = NULL;
 
     /* -----------------------------------------------------
      * Bouton de chargement
@@ -872,9 +962,30 @@ GtkWidget *build_page_collimation(App *a)
 
     GtkWidget *grid = make_grid();
 
+    a->lbl_error = make_readout("—");
+    add_row(grid, 0, "Erreur :", a->lbl_error);
+
+    a->lbl_direction = make_readout("—");
+    add_row(grid, 1, "Direction :", a->lbl_direction);
+
+    a->lbl_focus = make_readout("—");
+    add_row(grid, 2, "Mise au point :", a->lbl_focus);
+
+    gtk_box_pack_start(
+        GTK_BOX(right),
+        make_frame("Mesures", grid),
+        FALSE,
+        FALSE,
+        0
+    );
+
     /* -----------------------------------------------------
-     * Méthode de collimation
+     * Réglages de la sélection et de la méthode
      * ----------------------------------------------------- */
+
+    GtkWidget *roi_grid = make_grid();
+
+    /* Méthode de collimation */
 
     a->combo_collimation_mode = gtk_combo_box_text_new();
 
@@ -900,8 +1011,6 @@ GtkWidget *build_page_collimation(App *a)
         a
     );
 
-    GtkWidget *roi_grid = make_grid();
-
     add_row(
         roi_grid,
         0,
@@ -909,9 +1018,7 @@ GtkWidget *build_page_collimation(App *a)
         a->combo_collimation_mode
     );
 
-    /* -----------------------------------------------------
-     * Diamètre extérieur
-     * ----------------------------------------------------- */
+    /* Diamètre extérieur */
 
     a->spin_roi_size = gtk_spin_button_new_with_range(
         16,
@@ -953,9 +1060,7 @@ GtkWidget *build_page_collimation(App *a)
         a->spin_roi_size
     );
 
-    /* -----------------------------------------------------
-     * Diamètre intérieur
-     * ----------------------------------------------------- */
+    /* Diamètre intérieur */
 
     a->spin_roi_inner_size = gtk_spin_button_new_with_range(
         0,
@@ -990,73 +1095,53 @@ GtkWidget *build_page_collimation(App *a)
         a
     );
 
-    add_row(
-        roi_grid,
-        2,
-        "Diamètre intérieur (px) :",
-        a->spin_roi_inner_size
+    /* Ligne complète : libellé + réglage */
+
+    a->row_roi_inner = gtk_box_new(
+        GTK_ORIENTATION_HORIZONTAL,
+        8
     );
 
-    a->lbl_error = make_readout("—");
-    add_row(grid, 0, "Erreur :", a->lbl_error);
+    GtkWidget *lbl_roi_inner = gtk_label_new(
+        "Diamètre intérieur (px) :"
+    );
 
-    a->lbl_direction = make_readout("—");
-    add_row(grid, 1, "Direction :", a->lbl_direction);
-
-    a->lbl_focus = make_readout("—");
-    add_row(grid, 2, "Mise au point :", a->lbl_focus);
+    gtk_widget_set_halign(
+        lbl_roi_inner,
+        GTK_ALIGN_START
+    );
 
     gtk_box_pack_start(
-        GTK_BOX(right),
-        make_frame("Mesures", grid),
+        GTK_BOX(a->row_roi_inner),
+        lbl_roi_inner,
+        TRUE,
+        TRUE,
+        0
+    );
+
+    gtk_box_pack_start(
+        GTK_BOX(a->row_roi_inner),
+        a->spin_roi_inner_size,
         FALSE,
         FALSE,
         0
     );
+
+    gtk_grid_attach(
+        GTK_GRID(roi_grid),
+        a->row_roi_inner,
+        0,
+        2,
+        2,
+        1
+    );
+
+    /* La ligne est visible initialement en Tri-Bahtinov. */
+    gtk_widget_show_all(a->row_roi_inner);
 
     /* -----------------------------------------------------
-     * Réglage de la sélection
+     * Assemblage
      * ----------------------------------------------------- */
-
-    a->spin_roi_size = gtk_spin_button_new_with_range(
-        16,
-        2048,
-        16
-    );
-
-    gtk_spin_button_set_value(
-        GTK_SPIN_BUTTON(a->spin_roi_size),
-        a->star_roi_size
-    );
-
-    gtk_spin_button_set_numeric(
-        GTK_SPIN_BUTTON(a->spin_roi_size),
-        TRUE
-    );
-
-    gtk_spin_button_set_digits(
-        GTK_SPIN_BUTTON(a->spin_roi_size),
-        0
-    );
-
-    gtk_widget_set_tooltip_text(
-        a->spin_roi_size,
-        "Taille du carré de sélection en pixels de l'image"
-    );
-
-    g_signal_connect(
-        a->spin_roi_size,
-        "value-changed",
-        G_CALLBACK(on_roi_size_changed),
-        a
-    );
-
-    add_row(
-        roi_grid,
-        0,
-        "Taille du ROI (px) :",
-        a->spin_roi_size
-    );
 
     gtk_box_pack_start(
         GTK_BOX(right),
@@ -1065,10 +1150,6 @@ GtkWidget *build_page_collimation(App *a)
         FALSE,
         0
     );
-
-    /* -----------------------------------------------------
-     * Assemblage
-     * ----------------------------------------------------- */
 
     gtk_box_pack_start(
         GTK_BOX(page),
@@ -1118,6 +1199,7 @@ static void on_export_roi_clicked(
     }
 
     if (star_select_finder_export_bmp(&roi)) {
+
         gchar *message = g_strdup_printf(
             "ROI exporté : roi_debug.bmp (seuil Otsu : %u)",
             threshold
@@ -1125,7 +1207,9 @@ static void on_export_roi_clicked(
 
         set_status(a, message);
         g_free(message);
+
     } else {
+
         set_status(a, "Échec de l'export BMP.");
     }
 
