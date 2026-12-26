@@ -1,3 +1,4 @@
+
 #ifndef APP_H
 #define APP_H
 
@@ -23,11 +24,17 @@ typedef struct {
     uint16_t *pixels;
 } StarROI;
 
+/* Résultat du traceur d'aigrettes.
+ * Définition complète dans star_spike_tracer.h.
+ */
+struct _StarSpikesTracerResult;
+
 /* =========================================================
  * Structure principale de l'application
  * ========================================================= */
 
 typedef struct {
+
     /* Fenêtre principale */
 
     GtkWidget *window;
@@ -88,15 +95,17 @@ typedef struct {
 
     GtkWidget *spin_roi_size;
 
-    /* =====================================================
-     * Configuration de la méthode de collimation
-     * ===================================================== */
+    /* Configuration de la méthode de collimation */
 
     CollimationMode collimation_mode;
 
     /* Diamètre intérieur du ROI annulaire, en pixels */
 
     guint star_roi_inner_size;
+
+    /* Résultat de l'analyse des aigrettes */
+
+    struct _StarSpikesTracerResult *star_spike_result;
 
     /* Contrôles de l'interface */
 
@@ -114,7 +123,14 @@ void set_status(App *a, const char *msg);
 
 GtkWidget *make_frame(const char *title, GtkWidget *content);
 GtkWidget *make_grid(void);
-void add_row(GtkWidget *grid, int row, const char *label, GtkWidget *widget);
+
+void add_row(
+    GtkWidget *grid,
+    int row,
+    const char *label,
+    GtkWidget *widget
+);
+
 GtkWidget *make_readout(const char *text);
 GtkWidget *make_preview(const char *message);
 
@@ -132,39 +148,5 @@ void theme_set_night(App *a, gboolean night);
 GtkWidget *build_page_telescope(App *a);
 GtkWidget *build_page_camera(App *a);
 GtkWidget *build_page_collimation(App *a);
-
-/* =========================================================
- * Sélection et affichage du ROI
- * ========================================================= */
-
-gboolean star_select_finder_select(
-    App *a,
-    GtkWidget *widget,
-    double screen_x,
-    double screen_y
-);
-
-void star_select_finder_set_roi_size(App *a, guint size);
-
-void star_select_finder_draw(
-    App *a,
-    cairo_t *cr,
-    double scale
-);
-
-/* =========================================================
- * Extraction et traitement du ROI
- * ========================================================= */
-
-gboolean star_select_finder_extract(
-    App *a,
-    StarROI *roi,
-    guint bin_size,
-    uint16_t *threshold_out
-);
-
-gboolean star_select_finder_export_bmp(const StarROI *roi);
-
-void star_select_finder_free_roi(StarROI *roi);
 
 #endif

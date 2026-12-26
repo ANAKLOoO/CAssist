@@ -1,5 +1,9 @@
-#include "../app.h"
 
+#include "../app.h"
+#include "../algos/star_select_finder.h"
+#include "../algos/star_select.h"
+#include "../algos/tribat/star_spikes_detector.h"
+#include "../algos/tribat/star_spikes_tracer.h"
 #include <math.h>
 
 /* =========================================================
@@ -22,6 +26,8 @@ static void on_collimation_mode_changed(
 );
 
 static void update_defocus_inner_size(App *a);
+
+static void update_star_spike_analysis(App *a);
 
 /* =========================================================
  * Transformation image -> écran
@@ -89,6 +95,119 @@ static void update_defocus_inner_size(App *a)
     if (a->collimation_preview)
         gtk_widget_queue_draw(a->collimation_preview);
 }
+
+/* =========================================================
+ * Analyse automatique des aigrettes Tri-Bahtinov
+ * ========================================================= */
+
+
+static void update_star_spike_analysis(App *a)
+{
+    if (!a)
+        return;
+
+    g_clear_pointer(&a->star_spike_result, g_free);
+
+    if (a->collimation_preview)
+        gtk_widget_queue_draw(a->collimation_preview);
+
+    if (a->collimation_mode != COLLIMATION_MODE_TRIBATHINOV)
+        return;
+
+    if (!a->collimation_image || !a->star_roi_visible)
+        return;
+
+    if (a->star_roi_actual_size == 0)
+        return;
+
+    /* Extraction du ROI binarisé. */
+
+    StarROI roi = {0};
+    uint16_t threshold = 0;
+
+    if (!star_select_finder_extract(
+        a,
+        &roi,
+        1,
+        &threshold
+    )) {
+        set_status(a, "Impossible d'extraire le ROI.");
+        return;
+    }
+
+    (void)threshold;
+
+    if (!roi.pixels || roi.size == 0) {
+        star_select_finder_free_roi(&roi);
+        set_status(a, "ROI vide ou invalide.");
+        return;
+    }
+
+    /* Détermination des rayons d'analyse. */
+
+    guint inner_radius = a->star_roi_inner_size / 2;
+    guint outer_radius = roi.size / 2;
+
+    if (inner_radius >= outer_radius) {
+        star_select_finder_free_roi(&roi);
+        set_status(a, "Rayon intérieur invalide.");
+        return;
+    }
+
+    /* Étape 1 : détection des segments lumineux. */
+
+    StarSpikesDetectorResult detections = {0};
+
+    gboolean detection_success = star_spikes_detector_run(
+        &roi,
+        inner_radius,
+        outer_radius,
+        &detections
+    );
+
+    if (!detection_success) {
+        star_select_finder_free_roi(&roi);
+        set_status(a, "Aucun segment lumineux détecté.");
+        return;
+    }
+
+    /* Étape 2 : reconstruction et ajustement des neuf aigrettes. */
+
+    StarSpikesTracerResult *result = g_new0(
+        StarSpikesTracerResult,
+        1
+    );
+
+    gboolean tracing_success = star_spikes_tracer_run(
+        &detections,
+        20.0,
+        result
+    );
+
+    star_select_finder_free_roi(&roi);
+
+    if (!tracing_success) {
+        g_free(result);
+        set_status(a, "Détection des aigrettes insuffisante.");
+        return;
+    }
+
+    /* Conservation du résultat. */
+
+    a->star_spike_result = result;
+
+    gchar *message = g_strdup_printf(
+        "Analyse terminée : %u/9 aigrettes ajustées.",
+        result->valid_lines
+    );
+
+    set_status(a, message);
+    g_free(message);
+
+    if (a->collimation_preview)
+        gtk_widget_queue_draw(a->collimation_preview);
+}
+
 
 /* =========================================================
  * Zoom
@@ -276,9 +395,11 @@ static gboolean on_preview_draw(
 
     cairo_paint(cr);
 
+    /* Affichage du ROI extérieur. */
+
     star_select_finder_draw(a, cr, scale);
 
-    /* Cercle intérieur du ROI */
+    /* Cercle intérieur du ROI. */
 
     if (a->star_roi_visible &&
         a->star_roi_actual_size > 0 &&
@@ -310,6 +431,20 @@ static gboolean on_preview_draw(
         cairo_stroke(cr);
 
         cairo_restore(cr);
+    }
+
+    /* Affichage des trois droites détectées. */
+
+    if (a->collimation_mode == COLLIMATION_MODE_TRIBATHINOV &&
+        a->star_spike_result != NULL) {
+
+            star_spikes_tracer_draw(
+                a->star_spike_result,
+                cr,
+                a->star_roi_x,
+                a->star_roi_y,
+                2.0 / scale
+            );
     }
 
     cairo_restore(cr);
@@ -446,12 +581,16 @@ static gboolean on_preview_button_press(
     if (!a->collimation_image)
         return FALSE;
 
-    star_select_finder_select(
+    /* Sélection du ROI et lancement de l'analyse. */
+
+    if (star_select_finder_select(
         a,
         widget,
         event->x,
         event->y
-    );
+    )) {
+        update_star_spike_analysis(a);
+    }
 
     a->image_dragging = TRUE;
 
@@ -573,6 +712,10 @@ static void on_load_image_clicked(
 
     g_clear_object(&a->collimation_image);
 
+    /* Suppression de l'ancien résultat d'analyse. */
+
+    g_clear_pointer(&a->star_spike_result, g_free);
+
     a->collimation_image = image;
     a->star_roi_visible = FALSE;
     a->star_roi_actual_size = 0;
@@ -620,6 +763,8 @@ static void on_collimation_destroy(
 
     g_clear_object(&a->collimation_image);
 
+    g_clear_pointer(&a->star_spike_result, g_free);
+
     a->collimation_preview = NULL;
     a->btn_load_image = NULL;
     a->spin_roi_size = NULL;
@@ -646,6 +791,8 @@ static void on_roi_size_changed(
 
     if (a->collimation_mode == COLLIMATION_MODE_DEFOCUS)
         update_defocus_inner_size(a);
+
+    update_star_spike_analysis(a);
 }
 
 /* =========================================================
@@ -676,6 +823,10 @@ static void on_collimation_mode_changed(
 
         gtk_widget_show_all(a->row_roi_inner);
     }
+
+    /* Relance l'analyse si le mode Tri-Bahtinov est sélectionné. */
+
+    update_star_spike_analysis(a);
 }
 
 /* =========================================================
@@ -694,6 +845,8 @@ static void on_roi_inner_size_changed(
 
     a->star_roi_inner_size =
         (guint)gtk_spin_button_get_value_as_int(spin);
+
+    update_star_spike_analysis(a);
 
     if (a->collimation_preview)
         gtk_widget_queue_draw(a->collimation_preview);
@@ -728,6 +881,7 @@ GtkWidget *build_page_collimation(App *a)
     gtk_widget_set_size_request(right, 280, -1);
 
     a->collimation_image = NULL;
+    a->star_spike_result = NULL;
 
     a->image_zoom = 1.0;
     a->image_pan_x = 0.0;
@@ -1137,6 +1291,7 @@ GtkWidget *build_page_collimation(App *a)
     );
 
     /* La ligne est visible initialement en Tri-Bahtinov. */
+
     gtk_widget_show_all(a->row_roi_inner);
 
     /* -----------------------------------------------------
