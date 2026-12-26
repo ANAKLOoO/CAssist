@@ -215,6 +215,39 @@ static gboolean on_preview_draw(
 
     star_select_finder_draw(a, cr, scale);
 
+    /* Cercle intérieur du ROI annulaire */
+
+    if (a->star_roi_visible &&
+        a->star_roi_inner_size > 0) {
+
+        double outer_radius =
+            a->star_roi_actual_size / 2.0;
+
+        double inner_radius =
+            MIN(
+                a->star_roi_inner_size / 2.0,
+                outer_radius
+            );
+
+        cairo_save(cr);
+
+        cairo_set_source_rgb(cr, 1.0, 0.65, 0.2);
+        cairo_set_line_width(cr, 2.0 / scale);
+
+        cairo_arc(
+            cr,
+            a->star_roi_x + outer_radius,
+            a->star_roi_y + outer_radius,
+            inner_radius,
+            0.0,
+            2.0 * G_PI
+        );
+
+        cairo_stroke(cr);
+
+        cairo_restore(cr);
+    }
+
     cairo_restore(cr);
 
     return FALSE;
@@ -531,6 +564,54 @@ static void on_roi_size_changed(
 }
 
 /* =========================================================
+ * Modification du mode de collimation
+ * ========================================================= */
+
+static void on_collimation_mode_changed(
+    GtkComboBox *combo,
+    gpointer data
+)
+{
+    App *a = data;
+
+    gint active = gtk_combo_box_get_active(combo);
+
+    if (active == 0) {
+        a->collimation_mode = COLLIMATION_MODE_TRIBATHINOV;
+    } else {
+        a->collimation_mode = COLLIMATION_MODE_DEFOCUS;
+    }
+
+    if (a->spin_roi_inner_size) {
+        gtk_widget_set_sensitive(
+            a->spin_roi_inner_size,
+            TRUE
+        );
+    }
+
+    if (a->collimation_preview)
+        gtk_widget_queue_draw(a->collimation_preview);
+}
+
+/* =========================================================
+ * Modification du diamètre intérieur du ROI
+ * ========================================================= */
+
+static void on_roi_inner_size_changed(
+    GtkSpinButton *spin,
+    gpointer data
+)
+{
+    App *a = data;
+
+    a->star_roi_inner_size =
+        (guint)gtk_spin_button_get_value_as_int(spin);
+
+    if (a->collimation_preview)
+        gtk_widget_queue_draw(a->collimation_preview);
+}
+
+/* =========================================================
  * Construction de l'onglet
  * ========================================================= */
 
@@ -568,6 +649,10 @@ GtkWidget *build_page_collimation(App *a)
     a->star_roi_visible = FALSE;
     a->star_roi_size = 100;
     a->star_roi_actual_size = 0;
+    a->star_roi_inner_size = 30;
+
+    a->collimation_mode = COLLIMATION_MODE_TRIBATHINOV;
+
     a->star_roi_x = 0.0;
     a->star_roi_y = 0.0;
 
@@ -787,6 +872,131 @@ GtkWidget *build_page_collimation(App *a)
 
     GtkWidget *grid = make_grid();
 
+    /* -----------------------------------------------------
+     * Méthode de collimation
+     * ----------------------------------------------------- */
+
+    a->combo_collimation_mode = gtk_combo_box_text_new();
+
+    gtk_combo_box_text_append_text(
+        GTK_COMBO_BOX_TEXT(a->combo_collimation_mode),
+        "Tri-Bahtinov"
+    );
+
+    gtk_combo_box_text_append_text(
+        GTK_COMBO_BOX_TEXT(a->combo_collimation_mode),
+        "Défocus"
+    );
+
+    gtk_combo_box_set_active(
+        GTK_COMBO_BOX(a->combo_collimation_mode),
+        0
+    );
+
+    g_signal_connect(
+        a->combo_collimation_mode,
+        "changed",
+        G_CALLBACK(on_collimation_mode_changed),
+        a
+    );
+
+    GtkWidget *roi_grid = make_grid();
+
+    add_row(
+        roi_grid,
+        0,
+        "Méthode :",
+        a->combo_collimation_mode
+    );
+
+    /* -----------------------------------------------------
+     * Diamètre extérieur
+     * ----------------------------------------------------- */
+
+    a->spin_roi_size = gtk_spin_button_new_with_range(
+        16,
+        2048,
+        16
+    );
+
+    gtk_spin_button_set_value(
+        GTK_SPIN_BUTTON(a->spin_roi_size),
+        a->star_roi_size
+    );
+
+    gtk_spin_button_set_numeric(
+        GTK_SPIN_BUTTON(a->spin_roi_size),
+        TRUE
+    );
+
+    gtk_spin_button_set_digits(
+        GTK_SPIN_BUTTON(a->spin_roi_size),
+        0
+    );
+
+    gtk_widget_set_tooltip_text(
+        a->spin_roi_size,
+        "Diamètre extérieur du ROI en pixels"
+    );
+
+    g_signal_connect(
+        a->spin_roi_size,
+        "value-changed",
+        G_CALLBACK(on_roi_size_changed),
+        a
+    );
+
+    add_row(
+        roi_grid,
+        1,
+        "Diamètre extérieur (px) :",
+        a->spin_roi_size
+    );
+
+    /* -----------------------------------------------------
+     * Diamètre intérieur
+     * ----------------------------------------------------- */
+
+    a->spin_roi_inner_size = gtk_spin_button_new_with_range(
+        0,
+        2048,
+        2
+    );
+
+    gtk_spin_button_set_value(
+        GTK_SPIN_BUTTON(a->spin_roi_inner_size),
+        a->star_roi_inner_size
+    );
+
+    gtk_spin_button_set_numeric(
+        GTK_SPIN_BUTTON(a->spin_roi_inner_size),
+        TRUE
+    );
+
+    gtk_spin_button_set_digits(
+        GTK_SPIN_BUTTON(a->spin_roi_inner_size),
+        0
+    );
+
+    gtk_widget_set_tooltip_text(
+        a->spin_roi_inner_size,
+        "Diamètre intérieur de la zone analysée"
+    );
+
+    g_signal_connect(
+        a->spin_roi_inner_size,
+        "value-changed",
+        G_CALLBACK(on_roi_inner_size_changed),
+        a
+    );
+
+    add_row(
+        roi_grid,
+        2,
+        "Diamètre intérieur (px) :",
+        a->spin_roi_inner_size
+    );
+
     a->lbl_error = make_readout("—");
     add_row(grid, 0, "Erreur :", a->lbl_error);
 
@@ -807,8 +1017,6 @@ GtkWidget *build_page_collimation(App *a)
     /* -----------------------------------------------------
      * Réglage de la sélection
      * ----------------------------------------------------- */
-
-    GtkWidget *roi_grid = make_grid();
 
     a->spin_roi_size = gtk_spin_button_new_with_range(
         16,
@@ -911,7 +1119,7 @@ static void on_export_roi_clicked(
 
     if (star_select_finder_export_bmp(&roi)) {
         gchar *message = g_strdup_printf(
-            "ROI exporté : build/roi_debug.bmp (seuil Otsu : %u)",
+            "ROI exporté : roi_debug.bmp (seuil Otsu : %u)",
             threshold
         );
 

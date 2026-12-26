@@ -1,4 +1,3 @@
-
 #ifndef APP_H
 #define APP_H
 
@@ -6,13 +5,22 @@
 #include <stdint.h>
 
 /* =========================================================
+ * Modes de collimation
+ * ========================================================= */
+
+typedef enum {
+    COLLIMATION_MODE_TRIBATHINOV,
+    COLLIMATION_MODE_DEFOCUS
+} CollimationMode;
+
+/* =========================================================
  * Structure du ROI traité
  * ========================================================= */
 
 typedef struct {
-    guint size;          /* Dimension du tableau : size × size */
-    guint bin_size;      /* Facteur de binning appliqué */
-    uint16_t *pixels;    /* Données binaires : 0 = fond, 1 = objet */
+    guint size;
+    guint bin_size;
+    uint16_t *pixels;
 } StarROI;
 
 /* =========================================================
@@ -79,6 +87,21 @@ typedef struct {
     double star_roi_y;
 
     GtkWidget *spin_roi_size;
+
+    /* =====================================================
+     * Configuration de la méthode de collimation
+     * ===================================================== */
+
+    CollimationMode collimation_mode;
+
+    /* Diamètre intérieur du ROI annulaire, en pixels */
+
+    guint star_roi_inner_size;
+
+    /* Contrôles de l'interface */
+
+    GtkWidget *combo_collimation_mode;
+    GtkWidget *spin_roi_inner_size;
 
 } App;
 

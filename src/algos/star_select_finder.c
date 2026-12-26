@@ -10,7 +10,10 @@
  * PROTOTYPES INTERNES
  * ========================================================= */
 
-static void star_select_finder_denoise(StarROI *roi, const uint8_t *mask);
+static void star_select_finder_denoise(
+    StarROI *roi,
+    const uint8_t *mask
+);
 
 /* =========================================================
  * Transformation écran -> image
@@ -24,7 +27,7 @@ static gboolean get_image_transform(
     double *offset_y
 )
 {
-    if (!a || !a->collimation_image)
+    if (!a || !widget || !a->collimation_image)
         return FALSE;
 
     int viewport_width =
@@ -225,7 +228,13 @@ void star_select_finder_draw(
 }
 
 /* =========================================================
- * Extraction du ROI circulaire et binarisation
+ * Extraction du ROI et binarisation
+ *
+ * TRI-BAHTINOV :
+ * Analyse de la couronne comprise entre les deux diamètres.
+ *
+ * DÉFOCUS :
+ * Analyse de l'intégralité du disque extérieur.
  *
  * Aucun binning.
  * Chaque pixel source est lu une seule fois.
@@ -244,6 +253,10 @@ gboolean star_select_finder_extract(
         !a->star_roi_visible)
         return FALSE;
 
+    if (a->collimation_mode != COLLIMATION_MODE_TRIBATHINOV &&
+        a->collimation_mode != COLLIMATION_MODE_DEFOCUS)
+        return FALSE;
+
     GdkPixbuf *image = a->collimation_image;
 
     guint channels = gdk_pixbuf_get_n_channels(image);
@@ -260,7 +273,25 @@ gboolean star_select_finder_extract(
     if (roi_size == 0)
         return FALSE;
 
-    /* Vérification des dimensions et limites */
+    /* =====================================================
+     * GÉOMÉTRIE
+     * ===================================================== */
+
+    guint inner_size = MIN(
+        a->star_roi_inner_size,
+        roi_size
+    );
+
+    double radius = roi_size / 2.0;
+    double radius_squared = radius * radius;
+
+    double inner_radius = inner_size / 2.0;
+    double inner_radius_squared =
+        inner_radius * inner_radius;
+
+    /* =====================================================
+     * VÉRIFICATION DES DIMENSIONS ET LIMITES
+     * ===================================================== */
 
     guint image_width = gdk_pixbuf_get_width(image);
     guint image_height = gdk_pixbuf_get_height(image);
@@ -277,7 +308,9 @@ gboolean star_select_finder_extract(
         roi_size > image_height - roi_y)
         return FALSE;
 
-    /* Allocation */
+    /* =====================================================
+     * ALLOCATION
+     * ===================================================== */
 
     if ((size_t)roi_size > SIZE_MAX / roi_size)
         return FALSE;
@@ -305,7 +338,9 @@ gboolean star_select_finder_extract(
         return FALSE;
     }
 
-    /* Accès aux pixels */
+    /* =====================================================
+     * ACCÈS AUX PIXELS
+     * ===================================================== */
 
     guchar *data = gdk_pixbuf_get_pixels(image);
     gint rowstride = gdk_pixbuf_get_rowstride(image);
@@ -313,11 +348,8 @@ gboolean star_select_finder_extract(
     long double total_sum = 0.0L;
     uint64_t total_pixels = 0;
 
-    double radius = roi_size / 2.0;
-    double radius_squared = radius * radius;
-
     /* =====================================================
-     * ÉTAPE 1 : EXTRACTION ET STATISTIQUES
+     * ÉTAPE 1 : EXTRACTION ET SÉLECTION GÉOMÉTRIQUE
      * ===================================================== */
 
     for (guint y = 0; y < roi_size; y++) {
@@ -330,10 +362,50 @@ gboolean star_select_finder_extract(
             double dx = (x + 0.5) - radius;
             double dy = (y + 0.5) - radius;
 
-            if (dx * dx + dy * dy > radius_squared) {
+            double distance_squared =
+                dx * dx + dy * dy;
+
+            gboolean inside_outer =
+                distance_squared <= radius_squared;
+
+            gboolean inside_inner =
+                distance_squared <= inner_radius_squared;
+
+            gboolean selected = FALSE;
+
+            /* ---------------------------------------------
+             * MODE TRI-BAHTINOV
+             *
+             * Conserve la couronne extérieure.
+             * Exclut le disque central.
+             * --------------------------------------------- */
+
+            if (a->collimation_mode ==
+                COLLIMATION_MODE_TRIBATHINOV) {
+
+                selected =
+                    inside_outer && !inside_inner;
+            }
+
+            /* ---------------------------------------------
+             * MODE DÉFOCUS
+             *
+             * Conserve l'intégralité du disque extérieur.
+             * Le diamètre intérieur n'est pas utilisé.
+             * --------------------------------------------- */
+
+            else if (a->collimation_mode ==
+                     COLLIMATION_MODE_DEFOCUS) {
+
+                selected = inside_outer;
+            }
+
+            if (!selected) {
                 output[index] = 0;
                 continue;
             }
+
+            /* Lecture du pixel source */
 
             guint ix = roi_x + x;
             guint iy = roi_y + y;
@@ -364,7 +436,7 @@ gboolean star_select_finder_extract(
     /* =====================================================
      * ÉTAPE 2 : CALCUL DU SEUIL
      *
-     * Seuil = moyenne des pixels du cercle.
+     * Seuil = moyenne des pixels sélectionnés.
      * ===================================================== */
 
     if (total_pixels == 0) {
@@ -395,7 +467,7 @@ gboolean star_select_finder_extract(
      * ÉTAPE 4 : FILTRAGE ANTI-BRUIT
      *
      * Deux passages successifs.
-     * Le masque circulaire est conservé.
+     * Le masque géométrique est conservé.
      * ===================================================== */
 
     star_select_finder_denoise(
@@ -434,10 +506,10 @@ gboolean star_select_finder_extract(
  *   la même valeur que le pixel central.
  *
  * PASSAGE 2 : Filtre médian 3 × 3
- * - Analyse des 9 pixels.
+ * - Analyse des 9 positions.
  * - Blanc si au moins 5 pixels sont blancs.
  *
- * Les pixels extérieurs au cercle restent noirs.
+ * Les pixels extérieurs à la zone sélectionnée restent noirs.
  * ========================================================= */
 
 static void star_select_finder_denoise(
@@ -570,7 +642,7 @@ static void star_select_finder_denoise(
             }
 
             filtered[index] =
-                white_count >= 5 ? 1 : 0;
+                white_count >= 4 ? 1 : 0;
         }
     }
 
@@ -586,7 +658,7 @@ static void star_select_finder_denoise(
 }
 
 /* =========================================================
- * Export BMP du ROI binarisé
+ * EXPORT BMP DU ROI BINARISÉ
  * ========================================================= */
 
 gboolean star_select_finder_export_bmp(const StarROI *roi)
@@ -671,7 +743,7 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
 }
 
 /* =========================================================
- * Libération du tableau ROI
+ * LIBÉRATION DU TABLEAU ROI
  * ========================================================= */
 
 void star_select_finder_free_roi(StarROI *roi)
