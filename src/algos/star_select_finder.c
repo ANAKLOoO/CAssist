@@ -1,10 +1,16 @@
-
 #include "../app.h"
 
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
+
+/* =========================================================
+ * PROTOTYPES INTERNES
+ * ========================================================= */
+
+static void star_select_finder_denoise(StarROI *roi, const uint8_t *mask);
 
 /* =========================================================
  * Transformation écran -> image
@@ -260,16 +266,14 @@ gboolean star_select_finder_extract(
     guint image_height = gdk_pixbuf_get_height(image);
 
     if (a->star_roi_x < 0.0 || a->star_roi_y < 0.0 ||
-        a->star_roi_x > image_width ||
-        a->star_roi_y > image_height)
+        a->star_roi_x >= image_width ||
+        a->star_roi_y >= image_height)
         return FALSE;
 
     guint roi_x = (guint)a->star_roi_x;
     guint roi_y = (guint)a->star_roi_y;
 
-    if (roi_x > image_width ||
-        roi_y > image_height ||
-        roi_size > image_width - roi_x ||
+    if (roi_size > image_width - roi_x ||
         roi_size > image_height - roi_y)
         return FALSE;
 
@@ -291,6 +295,16 @@ gboolean star_select_finder_extract(
     if (!output)
         return FALSE;
 
+    uint8_t *mask = calloc(
+        output_count,
+        sizeof(uint8_t)
+    );
+
+    if (!mask) {
+        free(output);
+        return FALSE;
+    }
+
     /* Accès aux pixels */
 
     guchar *data = gdk_pixbuf_get_pixels(image);
@@ -301,19 +315,6 @@ gboolean star_select_finder_extract(
 
     double radius = roi_size / 2.0;
     double radius_squared = radius * radius;
-
-    /*
-     * Masque circulaire :
-     * 0 = pixel extérieur
-     * 1 = pixel intérieur
-     */
-
-    uint8_t *mask = calloc(output_count, sizeof(uint8_t));
-
-    if (!mask) {
-        free(output);
-        return FALSE;
-    }
 
     /* =====================================================
      * ÉTAPE 1 : EXTRACTION ET STATISTIQUES
@@ -390,10 +391,26 @@ gboolean star_select_finder_extract(
         }
     }
 
+    /* =====================================================
+     * ÉTAPE 4 : FILTRAGE ANTI-BRUIT
+     *
+     * Deux passages successifs.
+     * Le masque circulaire est conservé.
+     * ===================================================== */
+
+    star_select_finder_denoise(
+        &(StarROI){
+            .size = roi_size,
+            .bin_size = 1,
+            .pixels = output
+        },
+        mask
+    );
+
     free(mask);
 
     /* =====================================================
-     * ÉTAPE 4 : ENREGISTREMENT
+     * ÉTAPE 5 : ENREGISTREMENT
      * ===================================================== */
 
     free(roi->pixels);
@@ -408,59 +425,162 @@ gboolean star_select_finder_extract(
     return TRUE;
 }
 
-static void star_select_finder_denoise(StarROI *roi)
+/* =========================================================
+ * FILTRAGE COMBINÉ
+ *
+ * PASSAGE 1 : Filtre par voisinage
+ * - Analyse des 8 voisins.
+ * - Inversion si moins de 2 voisins possèdent
+ *   la même valeur que le pixel central.
+ *
+ * PASSAGE 2 : Filtre médian 3 × 3
+ * - Analyse des 9 pixels.
+ * - Blanc si au moins 5 pixels sont blancs.
+ *
+ * Les pixels extérieurs au cercle restent noirs.
+ * ========================================================= */
+
+static void star_select_finder_denoise(
+    StarROI *roi,
+    const uint8_t *mask
+)
 {
-    if (!roi || !roi->pixels || roi->size < 3)
+    if (!roi || !roi->pixels || !mask || roi->size < 3)
         return;
 
     guint size = roi->size;
     size_t count = (size_t)size * size;
 
-    uint16_t *filtered = malloc(count * sizeof(uint16_t));
+    uint16_t *filtered = malloc(
+        count * sizeof(uint16_t)
+    );
+
     if (!filtered)
         return;
 
-    for (int pass = 0; pass < 2; pass++) {
+    /* =====================================================
+     * PASSAGE 1 : FILTRE PAR VOISINAGE
+     * ===================================================== */
 
-        memcpy(filtered, roi->pixels, count * sizeof(uint16_t));
+    memcpy(
+        filtered,
+        roi->pixels,
+        count * sizeof(uint16_t)
+    );
 
-        for (guint y = 0; y < size; y++) {
-            for (guint x = 0; x < size; x++) {
+    for (guint y = 0; y < size; y++) {
 
-                size_t index = (size_t)y * size + x;
-                guint same_neighbors = 0;
+        for (guint x = 0; x < size; x++) {
 
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dx = -1; dx <= 1; dx++) {
+            size_t index = (size_t)y * size + x;
 
-                        if (dx == 0 && dy == 0)
-                            continue;
+            if (!mask[index]) {
+                filtered[index] = 0;
+                continue;
+            }
 
-                        int nx = (int)x + dx;
-                        int ny = (int)y + dy;
+            guint same_neighbors = 0;
 
-                        if (nx < 0 || ny < 0 ||
-                            nx >= (int)size || ny >= (int)size)
-                            continue;
+            for (int dy = -1; dy <= 1; dy++) {
 
-                        size_t neighbor_index =
-                            (size_t)ny * size + nx;
+                for (int dx = -1; dx <= 1; dx++) {
 
-                        if (roi->pixels[neighbor_index] ==
-                            roi->pixels[index]) {
-                            same_neighbors++;
-                        }
+                    if (dx == 0 && dy == 0)
+                        continue;
+
+                    int nx = (int)x + dx;
+                    int ny = (int)y + dy;
+
+                    if (nx < 0 || ny < 0 ||
+                        nx >= (int)size ||
+                        ny >= (int)size)
+                        continue;
+
+                    size_t neighbor_index =
+                        (size_t)ny * size + nx;
+
+                    if (mask[neighbor_index] &&
+                        roi->pixels[neighbor_index] ==
+                        roi->pixels[index]) {
+
+                        same_neighbors++;
                     }
                 }
+            }
 
-                if (same_neighbors < 2)
-                    filtered[index] = !roi->pixels[index];
+            if (same_neighbors < 2) {
+                filtered[index] =
+                    !roi->pixels[index];
             }
         }
-
-        /* Résultat du passage utilisé pour le suivant */
-        memcpy(roi->pixels, filtered, count * sizeof(uint16_t));
     }
+
+    /* Résultat du premier passage */
+
+    memcpy(
+        roi->pixels,
+        filtered,
+        count * sizeof(uint16_t)
+    );
+
+    /* =====================================================
+     * PASSAGE 2 : FILTRE MÉDIAN 3 × 3
+     * ===================================================== */
+
+    memcpy(
+        filtered,
+        roi->pixels,
+        count * sizeof(uint16_t)
+    );
+
+    for (guint y = 0; y < size; y++) {
+
+        for (guint x = 0; x < size; x++) {
+
+            size_t index = (size_t)y * size + x;
+
+            if (!mask[index]) {
+                filtered[index] = 0;
+                continue;
+            }
+
+            guint white_count = 0;
+
+            for (int dy = -1; dy <= 1; dy++) {
+
+                for (int dx = -1; dx <= 1; dx++) {
+
+                    int nx = (int)x + dx;
+                    int ny = (int)y + dy;
+
+                    if (nx < 0 || ny < 0 ||
+                        nx >= (int)size ||
+                        ny >= (int)size)
+                        continue;
+
+                    size_t neighbor_index =
+                        (size_t)ny * size + nx;
+
+                    if (mask[neighbor_index] &&
+                        roi->pixels[neighbor_index] == 1) {
+
+                        white_count++;
+                    }
+                }
+            }
+
+            filtered[index] =
+                white_count >= 5 ? 1 : 0;
+        }
+    }
+
+    /* Enregistrement du résultat final */
+
+    memcpy(
+        roi->pixels,
+        filtered,
+        count * sizeof(uint16_t)
+    );
 
     free(filtered);
 }
@@ -504,7 +624,8 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
         for (guint x = 0; x < roi->size; x++) {
 
             guchar value =
-                roi->pixels[(size_t)y * roi->size + x] ? 255 : 0;
+                roi->pixels[(size_t)y * roi->size + x]
+                ? 255 : 0;
 
             guchar *pixel =
                 pixels + (size_t)y * rowstride + (size_t)x * 3;
@@ -526,13 +647,16 @@ gboolean star_select_finder_export_bmp(const StarROI *roi)
     );
 
     if (!success) {
+
         g_warning(
             "Export BMP impossible : %s",
             error ? error->message : "Erreur inconnue"
         );
 
         g_clear_error(&error);
+
     } else {
+
         gchar *absolute_path =
             g_canonicalize_filename(filename, NULL);
 
