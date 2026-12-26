@@ -346,6 +346,7 @@ gboolean star_select_finder_extract(
     gint rowstride = gdk_pixbuf_get_rowstride(image);
 
     long double total_sum = 0.0L;
+    long double total_sum_squared = 0.0L;
     uint64_t total_pixels = 0;
 
     /* =====================================================
@@ -429,14 +430,13 @@ gboolean star_select_finder_extract(
             mask[index] = 1;
 
             total_sum += value;
+            total_sum_squared += (long double)value * value;
             total_pixels++;
         }
     }
 
     /* =====================================================
-     * ÉTAPE 2 : CALCUL DU SEUIL
-     *
-     * Seuil = moyenne des pixels sélectionnés.
+     * ÉTAPE 2 : CALCUL DE LA MOYENNE ET DE LA VARIANCE
      * ===================================================== */
 
     if (total_pixels == 0) {
@@ -448,8 +448,16 @@ gboolean star_select_finder_extract(
     long double mean =
         total_sum / total_pixels;
 
+    long double variance =
+        (total_sum_squared / total_pixels) - (mean * mean);
+
+    /* Protection contre les petites erreurs numériques */
+
+    if (variance < 0.0L)
+        variance = 0.0L;
+
     uint16_t threshold =
-        (uint16_t)ceill(mean);
+        (uint16_t)ceill(mean - (sqrt(variance)/mean));
 
     /* =====================================================
      * ÉTAPE 3 : BINARISATION
