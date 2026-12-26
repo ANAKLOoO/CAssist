@@ -20,7 +20,7 @@ static void on_about(GtkMenuItem *item, gpointer win)
 {
     (void)item;
     gtk_show_about_dialog(GTK_WINDOW(win),
-                          "program-name", "Assistant de collimation",
+                          "program-name", "CAssist",
                           "version", "0.1",
                           "comments", "Aide à la collimation d’un télescope à partir d’une étoile.",
                           NULL);
@@ -102,7 +102,7 @@ static void build_window(App *a)
     GtkWidget *vbox;
 
     a->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(a->window), "Assistant de collimation");
+    gtk_window_set_title(GTK_WINDOW(a->window), "CAssist");
     gtk_window_set_default_size(GTK_WINDOW(a->window), 960, 640);
     gtk_window_set_position(GTK_WINDOW(a->window), GTK_WIN_POS_CENTER);
     gtk_window_add_accel_group(GTK_WINDOW(a->window), accel);
