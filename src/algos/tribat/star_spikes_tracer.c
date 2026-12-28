@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <float.h>
 
-#define SPIKE_PI 3.14159265358979323846
+#define SPIKE_PI 3.14159
 
 #define SPIKE_MIN_RING_SUPPORT 3
 #define SPIKE_MIN_LINE_POINTS 3
